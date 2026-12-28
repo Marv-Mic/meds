@@ -49,7 +49,7 @@ object Reminders {
         fun base() = Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.ic_note).setContentIntent(open).setAutoCancel(true)
         val names = left.joinToString("\n") { x -> x.med.name + if (x.med.dose.isEmpty()) "" else ", " + x.med.dose }
         nm(c).notify(SLOTS.indexOf(slot) + 1, base()
-            .setContentTitle("$slot: not ticked yet")
+            .setContentTitle(if (slot == ANY) "Not ticked yet today" else "$slot: not ticked yet")
             .setContentText(names.replace("\n", " · "))
             .setStyle(Notification.BigTextStyle().bigText(names))
             .setCategory(Notification.CATEGORY_REMINDER)

@@ -174,7 +174,7 @@ class MainActivity : Activity() {
             book.due(day).forEach { book.tick(day, it, true, LocalDateTime.now()) }; changed()
         }, Ui.lp(top = dp(12)))
         val need = book.asNeeded(day)
-        if (need.isNotEmpty()) addView(Ui.label(c, "Only when needed"))
+        if (need.isNotEmpty()) addView(Ui.label(c, "When needed"))
         for (m in need) addView(Ui.row(c).apply {
             minimumHeight = dp(60)
             val l = book.doses(day, m.id)
@@ -203,8 +203,8 @@ class MainActivity : Activity() {
         body.addView(Ui.card(c).apply {
             for (m in now) addView(Ui.row(c).apply {
                 minimumHeight = dp(60)
-                val sub = (if (m.slots.isEmpty()) "Only when needed" else m.slots.joinToString(" and ").lowercase().replaceFirstChar { it.uppercase() }) +
-                    if (m.every > 1) ", every other day, next " + (if (m.fallsOn(today)) "today" else "tomorrow") else if (m.days.size == 7) "" else ", " + m.days.joinToString(" ") { dayName(it) }
+                val sub = (if (m.slots.isEmpty()) "When needed" else m.slots.joinToString(" and ").lowercase().replaceFirstChar { it.uppercase() }) +
+                    if (m.slots.isEmpty()) "" else if (m.every > 1) ", every other day, next " + (if (m.fallsOn(today)) "today" else "tomorrow") else if (m.days.size == 7) "" else ", " + m.days.joinToString(" ") { dayName(it) }
                 addView(Ui.twoLines(c, m.name, sub), Ui.lp(0, WRAP, 1f))
                 addView(Ui.button(c, "Edit") { form(m) }.apply { contentDescription = "Edit ${m.name}" })
             })
@@ -331,6 +331,7 @@ class MainActivity : Activity() {
         body.removeAllViews()
         val c = this
         val slots = (m?.slots ?: listOf("Morning")).toMutableSet()
+        var needed = m != null && m.slots.isEmpty()
         val days = m?.days.orEmpty().filter { m!!.days.size < 7 }.toMutableSet()
         var often = if (m == null) 0 else if (m.every > 1) 1 else if (m.days.size < 7) 2 else 0
         var first = if (m == null || m.every == 1 || m.fallsOn(today)) 0 else 1
@@ -341,13 +342,31 @@ class MainActivity : Activity() {
         body.addView(back(if (m == null) "Add" else "Edit") { @Suppress("DEPRECATION") onBackPressed() })
         body.addView(Ui.card(c).apply {
             addView(name)
-            addView(Ui.label(c, "Amount, if you want it shown"))
+            addView(Ui.label(c, "Amount or note, if you want it shown"))
             addView(dose)
             val quick = listOf("1 tablet", "1 puff", "2 puffs")
             addView(chips(quick, 3, { false }) { dose.setText(quick[it]); dose.setSelection(dose.length()) }, Ui.lp(top = dp(2)))
-            addView(Ui.label(c, "When (choose none for only when needed)"))
-            addView(chips(SLOTS, 3, { SLOTS[it] in slots }) { val s = SLOTS[it]; if (!slots.remove(s)) slots.add(s) })
-            addView(Ui.label(c, "How often"))
+            val meal = "with a meal"
+            addView(Ui.button(c, "With a meal") {
+                val t = dose.text.toString().trim()
+                if (!t.contains(meal, true)) dose.setText(if (t.isEmpty()) "With a meal" else "$t, $meal")
+                dose.setSelection(dose.length())
+            }.apply { textSize = 15f }, Ui.lp(WRAP, WRAP, top = dp(6)))
+            addView(Ui.label(c, "When"))
+            val howOften = Ui.col(c)
+            addView(chips(SLOTS + "When needed", 3, { if (it < SLOTS.size) SLOTS[it] in slots else needed }) {
+                val s = SLOTS.getOrNull(it)
+                needed = s == null
+                // "Any time" and "When needed" stand alone; the times of day can be combined.
+                if (s == null) slots.clear() else if (s == ANY) { slots.clear(); slots.add(s) } else {
+                    slots.remove(ANY)
+                    if (!slots.remove(s)) slots.add(s)
+                }
+                err.text = ""
+                howOften.visibility = if (needed) View.GONE else View.VISIBLE
+            })
+            howOften.visibility = if (needed) View.GONE else View.VISIBLE
+            howOften.addView(Ui.label(c, "How often"))
             val alternate = Ui.col(c).apply {
                 addView(Ui.label(c, if (m != null && m.every > 1) "Next one" else "First one"))
                 addView(chips(listOf("Today", "Tomorrow"), 2, { it == first }) { first = it })
@@ -360,14 +379,17 @@ class MainActivity : Activity() {
                 alternate.visibility = if (often == 1) View.VISIBLE else View.GONE
                 chosen.visibility = if (often == 2) View.VISIBLE else View.GONE
             }
-            addView(chips(listOf("Every day", "Every other day", "Chosen days"), 2, { it == often }) { often = it; err.text = ""; show() })
-            addView(alternate)
-            addView(chosen)
+            howOften.addView(chips(listOf("Every day", "Every other day", "Chosen days"), 2, { it == often }) { often = it; err.text = ""; show() })
+            howOften.addView(alternate)
+            howOften.addView(chosen)
+            addView(howOften)
             show()
             addView(err, Ui.lp(top = dp(10)))
             addView(Ui.button(c, "Save", true) {
                 val n = name.text.toString().trim()
                 if (n.isEmpty()) { err.text = "Give it a name first."; return@button }
+                if (slots.isEmpty() && !needed) { err.text = "Choose when you take it."; return@button }
+                if (needed) often = 0
                 if (often == 2 && days.isEmpty()) { err.text = "Choose at least one day."; return@button }
                 book.save(Med(m?.id ?: 0, n, dose.text.toString().trim(), SLOTS.filter { it in slots },
                     if (often == 2) days.sorted() else (1..7).toList(), today,
