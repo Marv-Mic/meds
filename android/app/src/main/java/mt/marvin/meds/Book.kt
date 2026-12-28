@@ -1,0 +1,128 @@
+package mt.marvin.meds
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+
+val SLOTS = listOf("Morning", "Afternoon", "Evening")
+
+/** One thing on the list. No slots means "only when needed". It counts from [from] until the day before [to]. */
+data class Med(
+    val id: Int, val name: String, val dose: String, val slots: List<String>,
+    val days: List<Int>, val from: LocalDate, val to: LocalDate? = null,
+)
+
+data class Due(val med: Med, val slot: String) { val key get() = "${med.id}|$slot" }
+
+/** The whole list and history. Plain logic with no Android in it, so it can be tested. */
+class Book {
+    val meds = mutableListOf<Med>()
+    /** Per day: "id|slot" to the time it was ticked ("" when ticked on a later day). */
+    private val ticks = sortedMapOf<LocalDate, MutableMap<String, String>>()
+    /** Per day: item id to the times of each as-needed dose. */
+    private val extra = sortedMapOf<LocalDate, MutableMap<Int, MutableList<String>>>()
+    var remind = true
+    val times = SLOTS.zip(listOf(LocalTime.of(8, 0), LocalTime.of(14, 0), LocalTime.of(20, 0))).toMap().toMutableMap()
+
+    fun active(d: LocalDate) = meds.filter { it.from <= d && (it.to == null || d < it.to) && d.dayOfWeek.value in it.days }
+    fun due(d: LocalDate): List<Due> = SLOTS.flatMap { s -> active(d).filter { s in it.slots }.map { Due(it, s) } }
+    fun asNeeded(d: LocalDate) = active(d).filter { it.slots.isEmpty() }
+    fun tickedAt(d: LocalDate, x: Due): String? = ticks[d]?.get(x.key)
+    fun pending(d: LocalDate, slot: String) = due(d).filter { it.slot == slot && tickedAt(d, it) == null }
+    /** Taken and total for a day. */
+    fun score(d: LocalDate): Pair<Int, Int> = due(d).let { l -> l.count { tickedAt(d, it) != null } to l.size }
+
+    private fun stamp(d: LocalDate, now: LocalDateTime) =
+        if (d == now.toLocalDate()) "%02d:%02d".format(java.util.Locale.ROOT, now.hour, now.minute) else ""
+
+    fun tick(d: LocalDate, x: Due, on: Boolean, now: LocalDateTime) {
+        val m = ticks.getOrPut(d) { mutableMapOf() }
+        if (on) m.putIfAbsent(x.key, stamp(d, now)) else m.remove(x.key)
+    }
+
+    fun doses(d: LocalDate, id: Int): List<String> = extra[d]?.get(id).orEmpty()
+    fun addDose(d: LocalDate, id: Int, now: LocalDateTime) {
+        extra.getOrPut(d) { mutableMapOf() }.getOrPut(id) { mutableListOf() }.add(stamp(d, now))
+    }
+    fun removeDose(d: LocalDate, id: Int) { extra[d]?.get(id)?.let { if (it.isNotEmpty()) it.removeAt(it.lastIndex) } }
+
+    /** Adds an item (id 0) or changes one. A new schedule starts today, so past days keep their old score. */
+    fun save(m: Med, today: LocalDate) {
+        val next = (meds.maxOfOrNull { it.id } ?: 0) + 1
+        val i = meds.indexOfFirst { it.id == m.id }
+        if (i < 0) { meds += m.copy(id = next, from = today, to = null); return }
+        val old = meds[i]
+        if (old.from == today || (old.slots == m.slots && old.days == m.days)) {
+            meds[i] = old.copy(name = m.name, dose = m.dose, slots = m.slots, days = m.days)
+            return
+        }
+        meds[i] = old.copy(to = today)
+        meds.add(i + 1, m.copy(id = next, from = today, to = null))
+        ticks[today]?.let { t -> for (s in m.slots) t["${old.id}|$s"]?.let { t["$next|$s"] = it } }
+        extra[today]?.let { e -> e[old.id]?.let { e[next] = it.toMutableList() } }
+    }
+
+    fun remove(id: Int, today: LocalDate) {
+        val i = meds.indexOfFirst { it.id == id }
+        if (i < 0) return
+        if (meds[i].from == today) meds.removeAt(i) else meds[i] = meds[i].copy(to = today)
+    }
+
+    /** Next time each used slot should be checked. */
+    fun nextAlarms(now: LocalDateTime): Map<String, LocalDateTime> {
+        if (!remind) return emptyMap()
+        val used = meds.filter { it.to == null }.flatMap { it.slots }.toSet()
+        return SLOTS.filter { it in used }.associateWith { s ->
+            now.toLocalDate().atTime(times.getValue(s)).let { if (it > now) it else it.plusDays(1) }
+        }
+    }
+
+    fun toJson(): String = JSONObject().apply {
+        put("v", 1)
+        put("remind", remind)
+        put("times", JSONObject(times.mapValues { it.value.toString() }))
+        put("meds", JSONArray(meds.map { m ->
+            JSONObject().put("id", m.id).put("name", m.name).put("dose", m.dose).put("slots", JSONArray(m.slots))
+                .put("days", JSONArray(m.days)).put("from", m.from.toString()).put("to", m.to?.toString() ?: "")
+        }))
+        put("ticks", JSONObject().also { o -> ticks.forEach { (d, t) -> if (t.isNotEmpty()) o.put(d.toString(), JSONObject(t.toMap())) } })
+        put("extra", JSONObject().also { o ->
+            extra.forEach { (d, e) ->
+                val day = JSONObject()
+                e.forEach { (id, l) -> if (l.isNotEmpty()) day.put(id.toString(), JSONArray(l)) }
+                if (day.length() > 0) o.put(d.toString(), day)
+            }
+        })
+    }.toString()
+
+    companion object {
+        fun fromJson(s: String): Book = Book().apply {
+            val o = JSONObject(s)
+            remind = o.getBoolean("remind")
+            o.getJSONObject("times").let { t -> for (k in SLOTS) if (t.has(k)) times[k] = LocalTime.parse(t.getString(k)) }
+            val a = o.getJSONArray("meds")
+            for (i in 0 until a.length()) {
+                val m = a.getJSONObject(i)
+                val sl = m.getJSONArray("slots")
+                val dy = m.getJSONArray("days")
+                meds += Med(m.getInt("id"), m.getString("name"), m.getString("dose"),
+                    List(sl.length()) { sl.getString(it) }, List(dy.length()) { dy.getInt(it) },
+                    LocalDate.parse(m.getString("from")), m.getString("to").ifEmpty { null }?.let(LocalDate::parse))
+            }
+            val t = o.getJSONObject("ticks")
+            for (d in t.keys()) {
+                val day = t.getJSONObject(d)
+                ticks[LocalDate.parse(d)] = mutableMapOf<String, String>().also { for (k in day.keys()) it[k] = day.getString(k) }
+            }
+            val e = o.getJSONObject("extra")
+            for (d in e.keys()) {
+                val day = e.getJSONObject(d)
+                extra[LocalDate.parse(d)] = mutableMapOf<Int, MutableList<String>>().also {
+                    for (k in day.keys()) { val l = day.getJSONArray(k); it[k.toInt()] = MutableList(l.length()) { n -> l.getString(n) } }
+                }
+            }
+        }
+    }
+}
