@@ -1,0 +1,72 @@
+package mt.marvin.meds
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+
+class BookTest {
+    private val d0 = LocalDate.of(2026, 3, 2) // a Monday
+    private val all = (1..7).toList()
+    private fun at(d: LocalDate, h: Int) = d.atTime(h, 5)
+    private fun book() = Book().apply {
+        save(Med(0, "A", "2 puffs", listOf("Morning", "Evening"), all, d0), d0)
+        save(Med(0, "B", "", listOf("Morning"), listOf(1, 3), d0), d0)
+    }
+
+    @Test fun ticksAndScores() {
+        val b = book()
+        assertEquals(0 to 3, b.score(d0))
+        assertEquals(0 to 2, b.score(d0.plusDays(1)))
+        assertEquals(0 to 0, b.score(d0.minusDays(1)))
+        b.pending(d0, "Morning").forEach { b.tick(d0, it, true, at(d0, 8)) }
+        assertEquals(2 to 3, b.score(d0))
+        assertEquals("08:05", b.tickedAt(d0, b.due(d0)[0]))
+        assertTrue(b.pending(d0, "Morning").isEmpty())
+        val late = b.pending(d0, "Evening").single()
+        b.tick(d0, late, true, at(d0.plusDays(1), 9))
+        assertEquals("", b.tickedAt(d0, late))
+        b.tick(d0, late, false, at(d0, 9))
+        assertNull(b.tickedAt(d0, late))
+    }
+
+    @Test fun changingTheScheduleKeepsHistoryAndTodaysTicks() {
+        val b = book()
+        val d1 = d0.plusDays(1)
+        b.due(d1).forEach { b.tick(d1, it, true, at(d1, 8)) }
+        b.save(b.meds[0].copy(slots = listOf("Evening")), d1)
+        assertEquals(0 to 3, b.score(d0))
+        assertEquals(1 to 1, b.score(d1))
+        b.save(b.meds[1].copy(name = "New"), d1.plusDays(3))
+        assertEquals("New", b.due(d1).single().med.name)
+        b.remove(b.meds[1].id, d1.plusDays(3))
+        assertEquals(1 to 1, b.score(d1))
+        assertEquals(0 to 0, b.score(d1.plusDays(3)))
+    }
+
+    @Test fun alarmsFollowSlotsAndSwitch() {
+        val b = book()
+        val n = b.nextAlarms(at(d0, 12))
+        assertEquals(setOf("Morning", "Evening"), n.keys)
+        assertEquals(LocalDateTime.of(2026, 3, 3, 8, 0), n["Morning"])
+        assertEquals(LocalDateTime.of(2026, 3, 2, 20, 0), n["Evening"])
+        b.remind = false
+        assertTrue(b.nextAlarms(at(d0, 12)).isEmpty())
+    }
+
+    @Test fun savesAndLoads() {
+        val b = book()
+        b.times["Morning"] = LocalTime.of(7, 30)
+        b.save(Med(0, "C \"x\"", "", emptyList(), all, d0), d0)
+        b.addDose(d0, 3, at(d0, 14)); b.addDose(d0, 3, at(d0, 15)); b.removeDose(d0, 3)
+        b.tick(d0, b.due(d0)[0], true, at(d0, 8))
+        b.remove(1, d0.plusDays(2))
+        val c = Book.fromJson(b.toJson())
+        assertEquals(b.meds, c.meds)
+        assertEquals(b.times, c.times)
+        assertEquals(listOf("14:05"), c.doses(d0, 3))
+        assertEquals(1 to 3, c.score(d0))
+        assertEquals(1, c.asNeeded(d0).size)
+    }
+}
