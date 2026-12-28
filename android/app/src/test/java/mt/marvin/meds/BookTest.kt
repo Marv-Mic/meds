@@ -69,4 +69,30 @@ class BookTest {
         assertEquals(1 to 3, c.score(d0))
         assertEquals(1, c.asNeeded(d0).size)
     }
+
+    @Test fun everyOtherDayAlternatesAcrossMonthsYearsAndClockChanges() {
+        val s = LocalDate.of(2026, 12, 29)
+        val b = Book()
+        b.save(Med(0, "Z", "", listOf("Morning"), all, s, every = 2, start = s.plusDays(1)), s)
+        for (n in 0..800L) assertEquals("day $n", if (n % 2 == 1L) 1 else 0, b.due(s.plusDays(n)).size)
+        // Renaming on an off day keeps the rhythm and the same item; moving it by a day starts a new one.
+        val off = s.plusDays(10)
+        b.save(b.meds[0].copy(name = "Y", start = off.plusDays(1)), off)
+        assertEquals(1, b.meds.size)
+        assertEquals(1, b.due(off.plusDays(1)).size)
+        b.save(b.meds[0].copy(start = off), off)
+        assertEquals(listOf(1, 1, 0, 1), listOf(-1L, 0L, 1L, 2L).map { b.due(off.plusDays(it)).size })
+        val c = Book.fromJson(b.toJson())
+        assertEquals(b.meds, c.meds)
+    }
+
+    @Test fun loadsFilesFromBuild2() {
+        val old = """{"v":1,"remind":true,"times":{"Morning":"07:30","Afternoon":"14:00","Evening":"20:00"},
+            "meds":[{"id":1,"name":"A","dose":"2 puffs","slots":["Morning","Evening"],"days":[1,2,3,4,5,6,7],"from":"2026-03-02","to":""}],
+            "ticks":{"2026-03-02":{"1|Morning":"08:05"}},"extra":{}}"""
+        val b = Book.fromJson(old)
+        assertEquals(1 to 2, b.score(d0))
+        assertEquals(0 to 2, b.score(d0.plusDays(1)))
+        assertEquals(LocalTime.of(7, 30), b.times["Morning"])
+    }
 }

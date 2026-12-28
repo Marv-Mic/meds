@@ -204,7 +204,7 @@ class MainActivity : Activity() {
             for (m in now) addView(Ui.row(c).apply {
                 minimumHeight = dp(60)
                 val sub = (if (m.slots.isEmpty()) "Only when needed" else m.slots.joinToString(" and ").lowercase().replaceFirstChar { it.uppercase() }) +
-                    if (m.days.size == 7) "" else ", " + m.days.joinToString(" ") { dayName(it) }
+                    if (m.every > 1) ", every other day, next " + (if (m.fallsOn(today)) "today" else "tomorrow") else if (m.days.size == 7) "" else ", " + m.days.joinToString(" ") { dayName(it) }
                 addView(Ui.twoLines(c, m.name, sub), Ui.lp(0, WRAP, 1f))
                 addView(Ui.button(c, "Edit") { form(m) }.apply { contentDescription = "Edit ${m.name}" })
             })
@@ -331,7 +331,9 @@ class MainActivity : Activity() {
         body.removeAllViews()
         val c = this
         val slots = (m?.slots ?: listOf("Morning")).toMutableSet()
-        val days = (m?.days ?: (1..7).toList()).toMutableSet()
+        val days = m?.days.orEmpty().filter { m!!.days.size < 7 }.toMutableSet()
+        var often = if (m == null) 0 else if (m.every > 1) 1 else if (m.days.size < 7) 2 else 0
+        var first = if (m == null || m.every == 1 || m.fallsOn(today)) 0 else 1
         val name = input(m?.name ?: "", true).apply { hint = "Name"; setHintTextColor(getColor(R.color.muted)) }
         val dose = input(m?.dose ?: "", false).apply { hint = "Amount"; setHintTextColor(getColor(R.color.muted)) }
         val err = Ui.text(c, "", 14f, R.color.red).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
@@ -345,14 +347,31 @@ class MainActivity : Activity() {
             addView(chips(quick, 3, { false }) { dose.setText(quick[it]); dose.setSelection(dose.length()) }, Ui.lp(top = dp(2)))
             addView(Ui.label(c, "When (choose none for only when needed)"))
             addView(chips(SLOTS, 3, { SLOTS[it] in slots }) { val s = SLOTS[it]; if (!slots.remove(s)) slots.add(s) })
-            addView(Ui.label(c, "Days"))
-            addView(chips((1..7).map(::dayName), 4, { it + 1 in days }) { flip(days, it + 1) })
+            addView(Ui.label(c, "How often"))
+            val alternate = Ui.col(c).apply {
+                addView(Ui.label(c, if (m != null && m.every > 1) "Next one" else "First one"))
+                addView(chips(listOf("Today", "Tomorrow"), 2, { it == first }) { first = it })
+            }
+            val chosen = Ui.col(c).apply {
+                addView(Ui.label(c, "Days"))
+                addView(chips((1..7).map(::dayName), 4, { it + 1 in days }) { flip(days, it + 1) })
+            }
+            fun show() {
+                alternate.visibility = if (often == 1) View.VISIBLE else View.GONE
+                chosen.visibility = if (often == 2) View.VISIBLE else View.GONE
+            }
+            addView(chips(listOf("Every day", "Every other day", "Chosen days"), 2, { it == often }) { often = it; err.text = ""; show() })
+            addView(alternate)
+            addView(chosen)
+            show()
             addView(err, Ui.lp(top = dp(10)))
             addView(Ui.button(c, "Save", true) {
                 val n = name.text.toString().trim()
                 if (n.isEmpty()) { err.text = "Give it a name first."; return@button }
-                if (days.isEmpty()) { err.text = "Choose at least one day."; return@button }
-                book.save(Med(m?.id ?: 0, n, dose.text.toString().trim(), SLOTS.filter { it in slots }, days.sorted(), today), today)
+                if (often == 2 && days.isEmpty()) { err.text = "Choose at least one day."; return@button }
+                book.save(Med(m?.id ?: 0, n, dose.text.toString().trim(), SLOTS.filter { it in slots },
+                    if (often == 2) days.sorted() else (1..7).toList(), today,
+                    every = if (often == 1) 2 else 1, start = today.plusDays(if (often == 1) first.toLong() else 0)), today)
                 saved()
             }, Ui.lp(top = dp(10)))
             if (m != null) addView(Ui.button(c, "Remove") {
