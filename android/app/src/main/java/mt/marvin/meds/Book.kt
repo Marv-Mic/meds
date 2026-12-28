@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.temporal.ChronoUnit
 
 val SLOTS = listOf("Morning", "Afternoon", "Evening")
 
@@ -12,7 +13,15 @@ val SLOTS = listOf("Morning", "Afternoon", "Evening")
 data class Med(
     val id: Int, val name: String, val dose: String, val slots: List<String>,
     val days: List<Int>, val from: LocalDate, val to: LocalDate? = null,
-)
+    /** 2 = every other day, counted from [start]. 1 = go by [days]. */
+    val every: Int = 1, val start: LocalDate = from,
+) {
+    /** Counts calendar days, so months, years and clock changes don't shift it. */
+    fun fallsOn(d: LocalDate) =
+        if (every > 1) Math.floorMod(ChronoUnit.DAYS.between(start, d), every.toLong()) == 0L else d.dayOfWeek.value in days
+
+    fun sameSchedule(o: Med) = slots == o.slots && every == o.every && if (every > 1) fallsOn(o.start) else days == o.days
+}
 
 data class Due(val med: Med, val slot: String) { val key get() = "${med.id}|$slot" }
 
@@ -26,7 +35,7 @@ class Book {
     var remind = true
     val times = SLOTS.zip(listOf(LocalTime.of(8, 0), LocalTime.of(14, 0), LocalTime.of(20, 0))).toMap().toMutableMap()
 
-    fun active(d: LocalDate) = meds.filter { it.from <= d && (it.to == null || d < it.to) && d.dayOfWeek.value in it.days }
+    fun active(d: LocalDate) = meds.filter { it.from <= d && (it.to == null || d < it.to) && it.fallsOn(d) }
     fun due(d: LocalDate): List<Due> = SLOTS.flatMap { s -> active(d).filter { s in it.slots }.map { Due(it, s) } }
     fun asNeeded(d: LocalDate) = active(d).filter { it.slots.isEmpty() }
     fun tickedAt(d: LocalDate, x: Due): String? = ticks[d]?.get(x.key)
@@ -54,8 +63,8 @@ class Book {
         val i = meds.indexOfFirst { it.id == m.id }
         if (i < 0) { meds += m.copy(id = next, from = today, to = null); return }
         val old = meds[i]
-        if (old.from == today || (old.slots == m.slots && old.days == m.days)) {
-            meds[i] = old.copy(name = m.name, dose = m.dose, slots = m.slots, days = m.days)
+        if (old.from == today || old.sameSchedule(m)) {
+            meds[i] = old.copy(name = m.name, dose = m.dose, slots = m.slots, days = m.days, every = m.every, start = m.start)
             return
         }
         meds[i] = old.copy(to = today)
@@ -86,6 +95,7 @@ class Book {
         put("meds", JSONArray(meds.map { m ->
             JSONObject().put("id", m.id).put("name", m.name).put("dose", m.dose).put("slots", JSONArray(m.slots))
                 .put("days", JSONArray(m.days)).put("from", m.from.toString()).put("to", m.to?.toString() ?: "")
+                .put("every", m.every).put("start", m.start.toString())
         }))
         put("ticks", JSONObject().also { o -> ticks.forEach { (d, t) -> if (t.isNotEmpty()) o.put(d.toString(), JSONObject(t.toMap())) } })
         put("extra", JSONObject().also { o ->
@@ -107,9 +117,12 @@ class Book {
                 val m = a.getJSONObject(i)
                 val sl = m.getJSONArray("slots")
                 val dy = m.getJSONArray("days")
+                val from = LocalDate.parse(m.getString("from"))
                 meds += Med(m.getInt("id"), m.getString("name"), m.getString("dose"),
                     List(sl.length()) { sl.getString(it) }, List(dy.length()) { dy.getInt(it) },
-                    LocalDate.parse(m.getString("from")), m.getString("to").ifEmpty { null }?.let(LocalDate::parse))
+                    from, m.getString("to").ifEmpty { null }?.let(LocalDate::parse),
+                    // Missing in files written before build 3.
+                    m.optInt("every", 1), m.optString("start").ifEmpty { null }?.let(LocalDate::parse) ?: from)
             }
             val t = o.getJSONObject("ticks")
             for (d in t.keys()) {
