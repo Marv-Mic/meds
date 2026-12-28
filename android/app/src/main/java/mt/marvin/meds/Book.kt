@@ -7,9 +7,11 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
-val SLOTS = listOf("Morning", "Afternoon", "Evening")
+const val ANY = "Any time"
+/** Alarm and notification numbers follow this order, so only add at the end. */
+val SLOTS = listOf("Morning", "Afternoon", "Evening", ANY)
 
-/** One thing on the list. No slots means "only when needed". It counts from [from] until the day before [to]. */
+/** One thing on the list. No slots means "when needed". It counts from [from] until the day before [to]. */
 data class Med(
     val id: Int, val name: String, val dose: String, val slots: List<String>,
     val days: List<Int>, val from: LocalDate, val to: LocalDate? = null,
@@ -33,7 +35,7 @@ class Book {
     /** Per day: item id to the times of each as-needed dose. */
     private val extra = sortedMapOf<LocalDate, MutableMap<Int, MutableList<String>>>()
     var remind = true
-    val times = SLOTS.zip(listOf(LocalTime.of(8, 0), LocalTime.of(14, 0), LocalTime.of(20, 0))).toMap().toMutableMap()
+    val times = SLOTS.zip(listOf(LocalTime.of(8, 0), LocalTime.of(14, 0), LocalTime.of(20, 0), LocalTime.of(20, 0))).toMap().toMutableMap()
 
     fun active(d: LocalDate) = meds.filter { it.from <= d && (it.to == null || d < it.to) && it.fallsOn(d) }
     fun due(d: LocalDate): List<Due> = SLOTS.flatMap { s -> active(d).filter { s in it.slots }.map { Due(it, s) } }
@@ -65,12 +67,21 @@ class Book {
         val old = meds[i]
         if (old.from == today || old.sameSchedule(m)) {
             meds[i] = old.copy(name = m.name, dose = m.dose, slots = m.slots, days = m.days, every = m.every, start = m.start)
+            dosesToTick(today, old, meds[i])
             return
         }
         meds[i] = old.copy(to = today)
         meds.add(i + 1, m.copy(id = next, from = today, to = null))
         ticks[today]?.let { t -> for (s in m.slots) t["${old.id}|$s"]?.let { t["$next|$s"] = it } }
         extra[today]?.let { e -> e[old.id]?.let { e[next] = it.toMutableList() } }
+        dosesToTick(today, old, meds[i + 1])
+    }
+
+    /** An item that was "when needed" and now has a schedule: a dose already logged that day counts as taken. */
+    private fun dosesToTick(d: LocalDate, old: Med, new: Med) {
+        if (old.slots.isNotEmpty() || new.slots.size != 1) return
+        val at = doses(d, old.id).lastOrNull() ?: return
+        ticks.getOrPut(d) { mutableMapOf() }.putIfAbsent("${new.id}|${new.slots[0]}", at)
     }
 
     fun remove(id: Int, today: LocalDate) {
@@ -89,7 +100,7 @@ class Book {
     }
 
     fun toJson(): String = JSONObject().apply {
-        put("v", 1)
+        put("v", 2)
         put("remind", remind)
         put("times", JSONObject(times.mapValues { it.value.toString() }))
         put("meds", JSONArray(meds.map { m ->
@@ -135,6 +146,13 @@ class Book {
                 extra[LocalDate.parse(d)] = mutableMapOf<Int, MutableList<String>>().also {
                     for (k in day.keys()) { val l = day.getJSONArray(k); it[k.toInt()] = MutableList(l.length()) { n -> l.getString(n) } }
                 }
+            }
+            // Before build 4, leaving the time empty meant "when needed". With set days it was really "any time".
+            if (o.optInt("v", 1) < 2) for (i in meds.indices) {
+                val m = meds[i]
+                if (m.slots.isNotEmpty() || (m.every == 1 && m.days.size == 7)) continue
+                meds[i] = m.copy(slots = listOf(ANY))
+                for (d in extra.keys) dosesToTick(d, m, meds[i])
             }
         }
     }

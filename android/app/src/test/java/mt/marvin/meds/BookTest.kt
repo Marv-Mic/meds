@@ -95,4 +95,22 @@ class BookTest {
         assertEquals(0 to 2, b.score(d0.plusDays(1)))
         assertEquals(LocalTime.of(7, 30), b.times["Morning"])
     }
+
+    @Test fun oldItemsWithSetDaysButNoTimeBecomeAnyTime() {
+        fun med(id: Int, days: String, every: Int) = """{"id":$id,"name":"M$id","dose":"","slots":[],"days":$days,"from":"2026-03-02","to":"","every":$every,"start":"2026-03-02"}"""
+        val b = Book.fromJson("""{"v":1,"remind":true,"times":{"Evening":"21:00"},"ticks":{},"extra":{"2026-03-02":{"1":["12:30"]}},
+            "meds":[${med(1, "[1,2,3,4,5,6,7]", 2)},${med(2, "[1,2,3,4,5,6,7]", 1)}]}""")
+        assertEquals(1 to 1, b.score(d0))
+        assertEquals(0 to 0, b.score(d0.plusDays(1)))
+        assertEquals(0 to 1, b.score(d0.plusDays(2)))
+        assertEquals(listOf(2), b.asNeeded(d0).map { it.id })
+        assertEquals(LocalTime.of(20, 0), b.nextAlarms(at(d0, 12)).getValue(ANY).toLocalTime())
+        // A real "when needed" item stays that way after saving.
+        val c = Book.fromJson(b.toJson())
+        assertEquals(b.meds, c.meds)
+        // Switching one over by hand keeps today's dose as a tick.
+        c.addDose(d0, 2, at(d0, 13))
+        c.save(c.meds[1].copy(slots = listOf(ANY)), d0)
+        assertEquals(2 to 2, c.score(d0))
+    }
 }
