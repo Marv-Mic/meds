@@ -1,10 +1,14 @@
 package mt.marvin.meds
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.net.Uri
+import android.provider.Settings
+import android.widget.TextView
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -27,6 +31,42 @@ object Updater {
         val con = open(BASE + "version.txt")
         try { con.inputStream.bufferedReader().use { it.readText().trim().toLong() } } finally { con.disconnect() }
     } catch (e: Exception) { null }
+
+    fun tap(a: Activity, status: TextView, b: TextView) {
+        b.isEnabled = false
+        status.text = "Checking…"
+        Thread {
+            val n = latest()
+            a.runOnUiThread {
+                b.isEnabled = true
+                val mine = current(a)
+                when {
+                    n == null -> status.text = "Couldn't check. Are you online?"
+                    n <= mine -> status.text = "Build $mine is the newest."
+                    else -> {
+                        status.text = "Build $n is ready."
+                        b.text = "Update now"
+                        Ui.style(b, true)
+                        b.setOnClickListener { update(a, status, b) }
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun update(a: Activity, status: TextView, b: TextView) {
+        if (!a.packageManager.canRequestPackageInstalls()) {
+            Ui.toast(a, "Allow Meds to install its own updates, then come back.")
+            a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${a.packageName}")))
+            return
+        }
+        b.isEnabled = false
+        status.text = "Downloading…"
+        Thread {
+            val err = try { install(a); null } catch (e: Exception) { e.message ?: "unknown problem" }
+            a.runOnUiThread { b.isEnabled = true; status.text = if (err == null) "Installing…" else "Update failed: $err" }
+        }.start()
+    }
 
     /** Run in the background. Downloads the APK and hands it to Android's installer. */
     fun install(c: Context) {

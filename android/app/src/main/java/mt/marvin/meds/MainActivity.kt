@@ -16,6 +16,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.view.WindowInsets
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -45,6 +46,12 @@ class MainActivity : Activity() {
         body = Ui.col(this).apply { setPadding(dp(16), dp(12), dp(16), dp(32)) }
         scroll = ScrollView(this).apply { isFillViewport = true; addView(body) }
         setContentView(scroll)
+        // From Android 15 on, the page would otherwise run under the status bar, the buttons and the keyboard.
+        if (applicationInfo.targetSdkVersion >= 35) findViewById<View>(android.R.id.content).setOnApplyWindowInsetsListener { v, i ->
+            val e = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+            v.setPadding(e.left, e.top, e.right, e.bottom)
+            WindowInsets.CONSUMED
+        }
         Reminders.schedule(this)
     }
 
@@ -240,45 +247,9 @@ class MainActivity : Activity() {
             val status = Ui.text(c, "Build ${Updater.current(c)}", 14f, R.color.muted)
             addView(status, Ui.lp(top = dp(6)))
             lateinit var b: TextView
-            b = Ui.button(c, "Check for update") { checkUpdate(status, b) }
+            b = Ui.button(c, "Check for update") { Updater.tap(c, status, b) }
             addView(b, Ui.lp(top = dp(10)))
         }, Ui.lp(top = dp(12)))
-    }
-
-    private fun checkUpdate(status: TextView, b: TextView) {
-        b.isEnabled = false
-        status.text = "Checking…"
-        Thread {
-            val n = Updater.latest()
-            runOnUiThread {
-                b.isEnabled = true
-                val mine = Updater.current(this)
-                when {
-                    n == null -> status.text = "Couldn't check. Are you online?"
-                    n <= mine -> status.text = "Build $mine is the newest."
-                    else -> {
-                        status.text = "Build $n is ready."
-                        b.text = "Update now"
-                        Ui.style(b, true)
-                        b.setOnClickListener { update(status, b) }
-                    }
-                }
-            }
-        }.start()
-    }
-
-    private fun update(status: TextView, b: TextView) {
-        if (!packageManager.canRequestPackageInstalls()) {
-            Ui.toast(this, "Allow Meds to install its own updates, then come back.")
-            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
-            return
-        }
-        b.isEnabled = false
-        status.text = "Downloading…"
-        Thread {
-            val err = try { Updater.install(this); null } catch (e: Exception) { e.message ?: "unknown problem" }
-            runOnUiThread { b.isEnabled = true; status.text = if (err == null) "Installing…" else "Update failed: $err" }
-        }.start()
     }
 
     private fun askNotify(evenIfRefused: Boolean) {
