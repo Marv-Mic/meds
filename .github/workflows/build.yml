@@ -1,4 +1,4 @@
-name: Build meds app
+name: Build Remind
 
 on:
   push:
@@ -71,7 +71,7 @@ jobs:
           cp android/app/build/outputs/bundle/playRelease/app-play-release.aab meds-play.aab
           gh release delete play -y --cleanup-tag || true
           gh release create play meds-play.aab --prerelease --target "$GITHUB_SHA" \
-            --title "Meds for Google Play (build ${{ github.run_number }})" \
+            --title "Remind for Google Play (build ${{ github.run_number }})" \
             --notes "Only for uploading to Play Console. It can't be installed directly."
       - name: Lock the signing key for Google Play
         if: steps.secret.outputs.ready == 'yes' && inputs.play_pem != ''
@@ -99,7 +99,7 @@ jobs:
           echo "${{ github.run_number }}" > version.txt
           gh release delete latest -y --cleanup-tag || true
           gh release create latest meds.apk version.txt \
-            --title "Meds app (build ${{ github.run_number }})" \
+            --title "Remind (build ${{ github.run_number }})" \
             --notes "Download meds.apk on your phone and open it to install. After that, update from inside the app."
       - name: Sign in to Google Play (no stored key)
         id: play

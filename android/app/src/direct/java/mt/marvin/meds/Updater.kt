@@ -56,7 +56,7 @@ object Updater {
 
     private fun update(a: Activity, status: TextView, b: TextView) {
         if (!a.packageManager.canRequestPackageInstalls()) {
-            Ui.toast(a, "Allow Meds to install its own updates, then come back.")
+            Ui.toast(a, "Allow Remind to install its own updates, then come back.")
             a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${a.packageName}")))
             return
         }
@@ -102,7 +102,7 @@ class UpdateReceiver : BroadcastReceiver() {
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 try { c.startActivity(confirm) } catch (_: Exception) {}
             }
-            PackageInstaller.STATUS_SUCCESS -> Ui.toast(c, "Meds updated")
+            PackageInstaller.STATUS_SUCCESS -> Ui.toast(c, "Remind updated")
             else -> Ui.toast(c, "Update failed: " + (i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "unknown"))
         }
     }
