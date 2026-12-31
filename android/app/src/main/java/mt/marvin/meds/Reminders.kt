@@ -25,6 +25,8 @@ object Reminders {
 
     fun nm(c: Context): NotificationManager = c.getSystemService(NotificationManager::class.java)
 
+    fun onTime(c: Context) = c.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+
     fun schedule(c: Context) {
         val am = c.getSystemService(AlarmManager::class.java)
         val next = Store.book(c).nextAlarms(LocalDateTime.now())

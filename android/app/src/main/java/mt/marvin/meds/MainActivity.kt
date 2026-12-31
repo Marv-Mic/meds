@@ -62,6 +62,7 @@ class MainActivity : Activity() {
         if (now != today) { today = now; day = now; month = YearMonth.from(now) }
         draw()
         Reminders.tidy(this)
+        Reminders.schedule(this) // picks up "on time" once it has been allowed
     }
 
     override fun onPause() { visible = null; super.onPause() }
@@ -239,6 +240,12 @@ class MainActivity : Activity() {
                     }.apply { contentDescription = "$s reminder at ${time(t)}, change" })
                 })
                 if (!Reminders.nm(c).areNotificationsEnabled()) addView(Ui.button(c, "Allow notifications", true) { askNotify(true) }, Ui.lp(top = dp(8)))
+                if (!Reminders.onTime(c)) {
+                    addView(Ui.text(c, "Reminders can come some minutes late until you allow alarms.", 14f, R.color.muted), Ui.lp(top = dp(8)))
+                    addView(Ui.button(c, "Allow on-time reminders", true) {
+                        try { startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:$packageName"))) } catch (_: Exception) {}
+                    }, Ui.lp(top = dp(8)))
+                }
             }
         }, Ui.lp(top = dp(12)))
 
