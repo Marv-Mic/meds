@@ -20,7 +20,16 @@ def release(status):
         code = call("POST", f"/upload{APP}/{edit}/bundles?uploadType=media", f.read(), "application/octet-stream")["versionCode"]
     call("PUT", f"{APP}/{edit}/tracks/internal",
          {"track": "internal", "releases": [{"status": status, "versionCodes": [str(code)]}]})
-    call("POST", f"{APP}/{edit}:commit", {})
+    try:
+        call("POST", f"{APP}/{edit}:commit", {})
+    except urllib.error.HTTPError as e:
+        why = e.read()
+        if b"changesNotSentForReview" not in why:
+            e.read = lambda: why
+            raise
+        # After a refused review Google wants the owner to send the next one himself, from Play Console.
+        call("POST", f"{APP}/{edit}:commit?changesNotSentForReview=true", {})
+        print("::warning::Saved without sending it for review. Check in Play Console whether the internal test took it.")
     return code
 
 
