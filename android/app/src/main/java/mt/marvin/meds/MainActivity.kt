@@ -249,6 +249,7 @@ class MainActivity : Activity() {
             lateinit var b: TextView
             b = Ui.button(c, "Check for update") { Updater.tap(c, status, b) }
             addView(b, Ui.lp(top = dp(10)))
+            addView(Ui.button(c, "Privacy policy") { try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://marv-mic.github.io/bedroom-light/privacy.html"))) } catch (_: Exception) {} }, Ui.lp(top = dp(10)))
         }, Ui.lp(top = dp(12)))
     }
 
